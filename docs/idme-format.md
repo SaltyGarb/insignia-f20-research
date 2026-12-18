@@ -54,6 +54,15 @@ Therefore, the record name is compared with the requested name using standard `s
 
 **Bounds/termination caveat:** The inspected lookup path does not show a length-bounded comparison or an explicit check that the record name contains a NUL byte within its 16-byte name field. Do not assume such validation is absent from the entire parser; the record validator and blob validation path have not yet been fully analyzed. If a malformed record lacks an in-field terminator, `strcmp()` could read beyond the nominal name field.
 
+## Validation and higher-level access path
+
+- **Magic check — 0x13dc:** Calls `strncmp()` with a comparison length of 8 against a constant, returning `-1` when the first eight bytes do not match and `0` when they do. This establishes an eight-byte magic-prefix check only; it does not validate the complete header or record structure.
+- **Higher-level name access — 0x14c4:** Initializes an iterator, calls the sequential lookup routine at `0x1b14`, obtains the matching value length through `0x1ae8`, and then either invokes an optional callback or uses the fallback at `0x1574`. It subsequently destroys/cleans up the iterator via `0x19c0`. The exact external API semantics and callback contract remain under investigation.
+- **Name-list membership helper — 0x1544:** Reads a pointer to a table through a global structure, then walks a NULL-terminated list of string pointers and compares the supplied name with each entry using `strcmp()`. It returns 1 on a match and 0 when no entry matches (or the table/list is absent). The purpose and contents of this table have not yet been identified; it should not yet be called an allowlist without caller/context confirmation.
+- **Text fallback — 0x1574:** Allocates `value_length + 1` bytes, zero-initializes the buffer, computes the source string length with `strlen()`, copies the smaller of that length and the declared value length, prints the resulting NUL-terminated buffer with `puts()`, and frees it. This is a text-oriented fallback path; it does not imply that all IDME values are text.
+
+The inspected magic check does not establish full structural validation. In particular, the currently examined routines do not demonstrate a check that every record name contains a NUL byte within its 16-byte field, nor do they establish that all record lengths are bounded by the blob size. Other validation paths may exist and remain to be analyzed.
+
 ## Unknown metadata
 
 A previously observed record had words `0x00000001` and `0x00000124` at the two metadata positions. Their meanings are not established. In particular, `0x124` must not be described as a storage offset without evidence.
