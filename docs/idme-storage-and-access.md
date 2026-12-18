@@ -22,7 +22,7 @@ The initializer at `0xd14` populates a global configuration structure. Its first
 
 The initializer stores these words with `stmia.w r4, {r0, r1, r7}` at `0xd42`.
 
-It also initializes words at offsets `+12` through `+32`. The word at `+32` is later loaded and used as a function pointer by the wrapper at `0xfb8`; the exact callback target and contract remain to be documented.
+It also initializes words at offsets `+12` through `+32`. The word at `+32` is later loaded and used as a function pointer by the wrapper at `0xfb8`. Resolving the PC-relative literal loaded into `r6` at `0xd36` and added to `pc` at `0xd40` gives the Thumb function pointer `0x0ed9` (code address `0x0ed8`). The callback's behavior and contract remain to be documented.
 
 ### Offset calculation at 0xaa0
 
@@ -101,7 +101,7 @@ The wrapper beginning at `0xfb8`:
 4. If that pointer is nonzero, calls it with the original two arguments.
 5. If it is zero, calls the fallback handler at `0x1028` with those arguments.
 
-The call at `0xfd0` is an indirect `blx r2`, where `r2` was loaded from configuration offset `+32`. This establishes that the field is used as a callback/function pointer. Its resolved target and semantics have not yet been confirmed.
+The call at `0xfd0` is an indirect `blx r2`, where `r2` was loaded from configuration offset `+32`. The initializer's literal arithmetic resolves this pointer to `0x0ed9` (Thumb code begins at `0x0ed8`). Therefore, the callback path is populated in this analyzed build; the fallback at `0x1028` is taken only if the field is zero at runtime. The callback's semantics still need to be confirmed by disassembling `0x0ed8` through the wrapper at `0x0fb8`.
 
 The fallback handler at `0x1028` begins by examining its first argument (with bit 0 cleared) and comparing it with 2. It accesses strings through the second argument, allocates a buffer using the configured length at structure offset `+8`, and calls the reader at `0x1760` on one path. Its remaining branches and relationship to the higher-level commands require further analysis. Do not assume this fallback is the normal path when the callback pointer is nonzero.
 
