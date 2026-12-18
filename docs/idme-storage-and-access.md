@@ -28,11 +28,14 @@ This function alone does not identify its caller's path or prove the exact locat
 The routine identified around `0x1868` appears to:
 
 1. Call the writable helper with argument 1.
-2. Open `/dev/block/mmcblk0boot1` write-only.
+2. Open the supplied path write-only.
 3. Seek to a supplied offset.
 4. Write a supplied buffer.
-5. Call `fsync` and close.
-6. Call the helper with argument 0.
+5. Call `fsync`.
+6. Close the file descriptor.
+7. Call the helper with argument 0 on the normal cleanup path.
+
+The caller/path analysis associates this writer with `/dev/block/mmcblk0boot1`; the helper itself accepts a path argument.
 
 The helper at `0xa04` constructs a shell command that writes to `force_ro`. Its argument mapping is inverted relative to the sysfs value:
 
@@ -40,6 +43,19 @@ The helper at `0xa04` constructs a shell command that writes to `force_ro`. Its 
 - Helper argument 0 writes `1` to `force_ro`.
 
 This toggles Linux software read-only protection. It does **not** unlock the bootloader or bypass secure boot.
+
+### Writer error-path behavior
+
+The disassembly from `0x18a0` through `0x1956` clarifies the cleanup behavior:
+
+- On the normal path, the routine checks the `write` result, calls `fsync`, closes the descriptor, restores `force_ro`, and then compares the number of bytes written with the requested length.
+- A complete write returns `0`; a nonnegative short write returns `1`.
+- A write failure is logged, but control still proceeds through `fsync` and close before attempting to restore `force_ro`.
+- An `fsync` failure is logged and then proceeds to close and restore `force_ro`.
+- A close failure is logged and still proceeds to the restore helper.
+- The visible open-failure and seek-failure branches return an error without reaching the restore helper. The seek-failure branch also appears not to close the opened descriptor.
+
+The last point is a static control-flow finding: certain early failures may leave Linux software write protection disabled, and a seek failure may leave a descriptor open. It is not evidence that either failure occurred on the device. Do not execute this writer to test the behavior.
 
 ## Offset helper caveat
 
