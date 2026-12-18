@@ -105,6 +105,27 @@ The call at `0xfd0` is an indirect `blx r2`, where `r2` was loaded from configur
 
 The fallback handler at `0x1028` begins by examining its first argument (with bit 0 cleared) and comparing it with 2. It accesses strings through the second argument, allocates a buffer using the configured length at structure offset `+8`, and calls the reader at `0x1760` on one path. Its remaining branches and relationship to the higher-level commands require further analysis. Do not assume this fallback is the normal path when the callback pointer is nonzero.
 
+## Callback at 0x0ed8: IDME read/modify/write path
+
+The callback address stored in configuration offset `+32` resolves to Thumb address `0x0ed9` (instruction address `0x0ed8`). The disassembly from `0x0ed8` through `0x0fb8` shows a concrete read/modify/write sequence.
+
+### Control flow
+
+- The callback saves its second argument in `r5` and checks whether its first argument is exactly `3`.
+- If the first argument is not `3`, it returns zero without entering the read/modify/write path.
+- For operation value `3`, it loads the configured buffer length from global configuration offset `+8` and allocates that many bytes.
+- It calls the reader at `0x1760` with the configured offset, path, and length. The argument setup is consistent with the reader's previously identified ABI: destination buffer in `r0`, path in `r1`, byte offset in `r2`, length in `r3`.
+- After a successful read, it compares the string at second-argument offset `+8` with a constant string. The literal address is resolved from the PC-relative load at `0xfa0`; the exact string should be recorded after inspecting the corresponding string bytes.
+- If the string comparison matches, it passes the buffer and the pointer at second-argument offset `+4` to function `0xb38`.
+- Only when `0xb38` returns exactly `1` does the callback call the writer at `0x1868`, passing the same buffer and the configured offset, path, and length.
+- A successful writer return leads to callback return value `1`. A writer error is logged and produces `-1`. The allocated buffer is freed on the visible cleanup paths.
+
+### What this establishes
+
+This callback is strong evidence that the utility implements an IDME **read/modify/write** operation against the configured 150 KiB region of `mmcblk0boot1`. It does not establish that the region is a boot image, nor that this code is a general-purpose boot-image flashing facility.
+
+The exact semantics of operation value `3`, the argument structure passed as the callback's second argument, the constant string comparison, and function `0xb38` remain to be resolved. In particular, the call to `0xb38` is the next critical point to inspect to determine precisely how an IDME record is changed in memory.
+
 ## Safe inspection
 
 Do not run IDME commands that set or clear values during research. Avoid `idme dump` because it can export device-specific identity data and credentials. Static analysis of the utility is preferred.
