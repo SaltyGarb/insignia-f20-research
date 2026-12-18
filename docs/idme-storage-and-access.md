@@ -10,6 +10,40 @@ The analyzed `idme_f20` binary contains references to:
 
 This is strong evidence that the utility targets eMMC hardware boot partition 1 for IDME-related operations.
 
+## Configuration initializer and target region
+
+The initializer at `0xd14` populates a global configuration structure. Its first three words are:
+
+| Structure offset | Value/meaning | Evidence |
+|---|---|---|
+| `+0` | Calculated byte offset | Return value from helper `0xaa0` |
+| `+4` | Pointer to `/dev/block/mmcblk0boot1` | PC-relative string address |
+| `+8` | `153600` bytes (`0x25800`, 150 KiB) | Immediate loaded into `r7` |
+
+The initializer stores these words with `stmia.w r4, {r0, r1, r7}` at `0xd42`.
+
+It also initializes words at offsets `+12` through `+32`. The word at `+32` is later loaded and used as a function pointer by the wrapper at `0xfb8`; the exact callback target and contract remain to be documented.
+
+### Offset calculation at 0xaa0
+
+The helper reads `/sys/block/mmcblk0boot1/size`, parses the sector count, then calculates:
+
+```c
+offset_bytes = (sector_count * 512) - 0x25800;
+if (offset_bytes <= 0)
+    offset_bytes = 0;
+```
+
+Important unit distinction: `0x25800` is subtracted **after** the sector count is shifted left by 9 (multiplied by 512). It is therefore **153,600 bytes (150 KiB)**, not 153,600 sectors.
+
+The configured range is consequently:
+
+- Device: `/dev/block/mmcblk0boot1`
+- Length: 153,600 bytes
+- Offset: partition size in bytes minus 153,600, clamped to zero
+
+This describes the configuration passed to the relevant helpers. It does not establish that the region is a boot image or that it can hold an arbitrary image. The actual `mmcblk0boot1` size on the device must be established independently before calculating a concrete offset.
+
 ## Read-only file helper
 
 The generic reader inspected around `0x1760`:
@@ -57,11 +91,19 @@ The disassembly from `0x18a0` through `0x1956` clarifies the cleanup behavior:
 
 The last point is a static control-flow finding: certain early failures may leave Linux software write protection disabled, and a seek failure may leave a descriptor open. It is not evidence that either failure occurred on the device. Do not execute this writer to test the behavior.
 
-## Offset helper caveat
+## Wrapper and operation dispatch
 
-The helper around `0xaa0` reads `/sys/block/mmcblk0boot1/size`, subtracts `0x25800` sectors (153,600 sectors = 75 MiB), and multiplies the result by 512, clamping at zero if the size is smaller.
+The wrapper beginning at `0xfb8`:
 
-A 4 MiB boot1 partition would be 8,192 sectors, smaller than `0x25800`, so this calculation would clamp to zero. The significance is unresolved; verify the actual device's sysfs size and analyze the helper's callers before assuming where the blob begins.
+1. Saves its two incoming arguments.
+2. Calls the configuration initializer at `0xd14`.
+3. Loads the function pointer stored at global configuration offset `+32`.
+4. If that pointer is nonzero, calls it with the original two arguments.
+5. If it is zero, calls the fallback handler at `0x1028` with those arguments.
+
+The call at `0xfd0` is an indirect `blx r2`, where `r2` was loaded from configuration offset `+32`. This establishes that the field is used as a callback/function pointer. Its resolved target and semantics have not yet been confirmed.
+
+The fallback handler at `0x1028` begins by examining its first argument (with bit 0 cleared) and comparing it with 2. It accesses strings through the second argument, allocates a buffer using the configured length at structure offset `+8`, and calls the reader at `0x1760` on one path. Its remaining branches and relationship to the higher-level commands require further analysis. Do not assume this fallback is the normal path when the callback pointer is nonzero.
 
 ## Safe inspection
 
